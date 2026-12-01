@@ -29,6 +29,7 @@ def _row(label: str, value, note: str = "", indent: int = 0, width: int = 46) ->
 def text_report(result: Result, model: Model, top: int = 5) -> str:
     eq, fxr, ex = result.equity, result.fx, result.exposure
     base = model.params["base_currency"]
+    has_equity = model.n_lines > 0
     out = []
     out.append("marge - risk-based portfolio margin")
     out.append(f"Base currency: {base}   Positions: {len(model.positions)}   Exposure lines: "
@@ -52,6 +53,17 @@ def text_report(result: Result, model: Model, top: int = 5) -> str:
     out.append(_row("Add-ons (flat rate)", result.addon, indent=4))
     lev = ex["max_gross_leverage"]
     out.append(f"  {'Max gross leverage (gross / requirement)':<44}{lev:>15,.1f}x")
+    if not has_equity:
+        out.append("")
+        out.append("EQUITY")
+        out.append("  no equity positions")
+    out.extend(_equity_report(result, model, top) if has_equity else [])
+    return _tail(result, model, top, out)
+
+
+def _equity_report(result: Result, model: Model, top: int) -> list:
+    eq = result.equity
+    out = []
     out.append("")
     out.append("EQUITY")
     out.append(_row("Equity requirement", eq["total"], indent=2))
@@ -94,6 +106,13 @@ def text_report(result: Result, model: Model, top: int = 5) -> str:
     for _, r in s["buckets"].head(top).iterrows():
         out.append(_row(str(r["sector"]), r["dispersion_loss"], f"sector {r['direction'].lower()}", indent=2,
                         width=max(46, len(str(r["sector"])) + 4)))
+    return out
+
+
+def _tail(result: Result, model: Model, top: int, out: list) -> str:
+    fxr = result.fx
+    base = model.params["base_currency"]
+    out.extend(_fixed_income_report(result, model, top))
     out.append("")
     out.append("FX")
     out.append(_row("FX requirement (worst of three)", fxr["total"], indent=2))
@@ -111,6 +130,65 @@ def text_report(result: Result, model: Model, top: int = 5) -> str:
         out.append("WARNINGS")
         out.extend(f"  - {w}" for w in result.warnings)
     return "\n".join(out)
+
+
+def _fixed_income_report(result: Result, model: Model, top: int) -> list:
+    fi = model.fi
+    if fi is None or fi.empty:
+        return []
+    cr, ir = result.credit, result.rates
+    out = ["", "CREDIT"]
+    out.append(_row("Credit requirement", cr.get("total", 0.0), indent=2))
+    if cr.get("scenarios"):
+        out.append(_row("Stress test (worst of four)", cr["stress"], f"driver: {cr['dominant']}", indent=4))
+        m = cr["macro"]
+        out.append(_row("Macro: spread shock + seniority", m["total"],
+                        f"{m['spread_scenario']} / {m['seniority_scenario']}", indent=6))
+        bonds, etfs = m["scenario_bonds"], m["scenario_etfs"]
+        for k in ("widening", "tightening", "steepening", "flattening"):
+            out.append(_row(k.capitalize(), m["scenarios"][k], f"bonds {_n(bonds[k])}, ETFs {_n(etfs[k])}",
+                            indent=8))
+        sc = cr["sector"]
+        out.append(_row("Sector: two worst sectors", sc["total"], f"{', '.join(sc['top'])}; ETF minor move "
+                        f"{_n(sc['minor_etf'])}", indent=6))
+        rv = cr["relative_value"]
+        out.append(_row("Relative value", rv["total"], f"{' + '.join(rv['top'])} + ETF RV {_n(rv['etf_rv'])}",
+                        indent=6))
+        for k, v in rv["parts"].items():
+            out.append(_row(k.replace("_", " ").capitalize(), v, indent=8))
+        c = cr["concentration"]
+        out.append(_row("Concentration", c["total"], indent=6))
+        who = c["single_name"] or "no single-name loss; minor-market moves only"
+        out.append(_row("Single name", c["single"], f"{who} ({c['single_direction']})", indent=8))
+        out.append(_row("Five names", c["five"], ", ".join(map(str, c["five_names"]))[:60], indent=8))
+    out.append(_row("Liquidation", cr.get("liquidity", 0.0), indent=4))
+    liq = cr.get("liquidation")
+    if liq is not None:
+        for _, r in liq["positions"].head(top).iterrows():
+            out.append(_row(str(r["name"])[:34], r["charge"], f"{r['basis']}, {r['rate']:.2%}", indent=6))
+    out.append("")
+    out.append("INTEREST RATES")
+    out.append(_row("Rates requirement (SRSS)", ir.get("total", 0.0), indent=2))
+    if ir.get("components"):
+        out.append(_row("Yield curve shock", ir["yield_curve"], f"driver: {ir['dominant']}", indent=4))
+        for k, v in ir["components"].items():
+            note = ir.get("combination_scenario") if k == "combination" else ""
+            out.append(_row(k.capitalize(), v, note or "", indent=6))
+        out.append(_row("Yield curve dispersion", ir["dispersion"], indent=4))
+        out.append(_row("Basis (bonds vs futures)", ir["basis"], indent=4))
+        out.append(_row("Vol shock and vega liquidation", ir["vol"] + ir["vega_liquidation"],
+                        "no rate options (bond options are flat rated)", indent=4))
+        b = ir["buckets"]
+        if len(b):
+            net = ", ".join(f"{r['curve']} {r['bucket']} {_n(r['dv01'])}" for _, r in b.iterrows())
+            out.append(f"    Net DV01 by bucket: {net}")
+    flats = result.addons["positions"]
+    if len(flats):
+        out.append("")
+        out.append("FLAT-RATE CHARGES")
+        for reason, g in flats.groupby("reason"):
+            out.append(_row(f"{reason} ({len(g)})", g["charge"].sum(), indent=2, width=60))
+    return out
 
 
 def _jsonable(obj):
@@ -172,6 +250,7 @@ def write_details(result: Result, model: Model, directory: str | Path) -> list[P
         "option_liquidity": eq["option_liquidity"]["underliers"],
         "fx_currencies": result.fx["detail"],
         "addons": result.addons["positions"],
+        **_fi_tables(result, model),
         "positions": model.positions.assign(delta=model.p_delta)[
             ["symbol", "kind", "quantity", "currency", "mv", "leverage", "delta", "reference", "basket"]],
     }
@@ -181,3 +260,22 @@ def write_details(result: Result, model: Model, directory: str | Path) -> list[P
         df.to_csv(p, index=False)
         paths.append(p)
     return paths
+
+
+def _fi_tables(result: Result, model: Model) -> dict:
+    fi = model.fi
+    if fi is None or fi.empty:
+        return {}
+    cr, ir = result.credit, result.rates
+    t = {"fi_positions": fi.table.drop(columns=[c for c in ("pos",) if c in fi.table]).reset_index(drop=True)}
+    if cr.get("scenarios"):
+        t["credit_sectors"] = cr["sector"]["sectors"]
+        t["credit_entities"] = cr["concentration"]["entities"]
+    if cr.get("liquidation") is not None:
+        t["credit_liquidation"] = cr["liquidation"]["positions"]
+    if ir.get("components"):
+        t["rates_positions"] = ir["positions"]
+        t["rates_buckets"] = ir["buckets"]
+        t["rates_basis"] = ir["basis_buckets"]
+        t["rates_combinations"] = ir["combinations"].reset_index().rename(columns={"index": "curve"})
+    return t

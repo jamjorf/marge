@@ -298,6 +298,155 @@ DEFAULTS: dict = {
     "flat_rate": {"long": 1.0, "short_multiple": 3.0, "short_min_price": 2.5},
 
     # -----------------------------------------------------------------------
+    # Fixed income: classification and marginability (methodology p.22, p.41)
+    # -----------------------------------------------------------------------
+    "fixed_income": {
+        "coupon_frequency": 2,
+        # Markets of issue whose debt is marginable (p.22 inset).
+        "marginable_markets": [
+            "United States", "Canada", "Mexico", "British Virgin Islands", "Australia", "Hong Kong", "Japan",
+            "New Zealand", "Singapore", "Thailand", "South Africa", "Austria", "Belgium", "Denmark", "Euroclear",
+            "Finland", "France", "Germany", "Ireland", "Italy", "Netherlands", "Norway", "Portugal", "Spain",
+            "Sweden", "Switzerland", "United Kingdom", "Luxembourg", "Greece",
+        ],
+        "marginable_currencies": ["AUD", "CAD", "CHF", "DKK", "EUR", "GBP", "JPY", "NOK", "NZD", "USD", "SEK"],
+        "min_corporate_price": 30.0,
+        # Credit core markets (p.22); everything else is a "new market".
+        "core_markets": [
+            "Australia", "Austria", "Belgium", "Canada", "Denmark", "Finland", "France", "Germany", "Greece",
+            "Ireland", "Italy", "Japan", "Luxembourg", "Netherlands", "New Zealand", "Norway", "Portugal",
+            "Spain", "Sweden", "Switzerland", "United Kingdom", "United States",
+        ],
+        # Sovereigns subject only to IR and FX shocks.
+        "ir_only_sovereigns": ["Canada", "France", "Germany", "United States"],
+        # Core sovereigns are exempt from concentration shocks except these.
+        "concentration_sovereigns": ["Greece", "Ireland", "Italy", "Portugal", "Spain"],
+        # Municipal bonds are on the non-marginable list (p.41): flat rate unless switched on.
+        "muni_marginable": False,
+        # Long positions in securities issued by the clearing broker are flat rated (p.41).
+        "house_issuers": ["Goldman Sachs"],
+        # Agencies/supranationals: "corporate" (credit stresses and Graph 25 liquidation, the
+        # literal reading) or "sovereign" (treated like non-exempt sovereign debt).
+        "agency_treatment": "corporate",
+        # A bond is flagged callable when its effective duration is below this share of its
+        # bullet modified duration (if no callable column is given).
+        "callable_duration_ratio": 0.85,
+        # Product types charged a flat rate (non-marginable list p.41).
+        "flat_types": ["mbs", "abs", "cdo", "clo", "cmbs", "bond option", "defaulted"],
+    },
+
+    # -----------------------------------------------------------------------
+    # Credit stress (methodology pp.21-27, Tables 19-27, Appendix 6)
+    # -----------------------------------------------------------------------
+    "credit": {
+        "macro_widen": {"core": 1.00, "new": 1.50},
+        "macro_tighten": {"core": 0.30, "new": 0.60},
+        "min_widening_bp": 20.0,
+        "term_tenors": [0.0, 2.5, 5.0, 7.5, 10.0, 30.0],
+        "term_moves": [-0.30, -0.18, 0.0, 0.175, 0.30, 0.40],        # Tables 19-21
+        "senior_widening": [0.075, -0.075],                          # senior, sub
+        "senior_tightening": [-0.10, 0.10],
+        "sector_widen": 1.00, "sector_tighten": 0.30,
+        "spread_basis": 0.12, "spread_basis_min_bp": 15.0,
+        "senior_sub_basis": [0.0225, 0.03],
+        "cds_bond_basis": 0.075, "cds_bond_basis_min_bp": 5.0,
+        # Concentration: Table 23 (core) and Table 24 (new markets) crash breakpoints, bp.
+        "crash_shock_bp": 500.0,
+        "core_crash_breaks": [125.0, 200.0, 500.0, 1000.0],
+        "new_crash_breaks": [200.0, 500.0, 1000.0],
+        "jtr_extra_loss": 0.10,          # "JTR - 10%": recovery lowered by 10 points
+        "callable_no_spread_shock_bp": 200.0,
+        "surge_tighten": 0.80, "surge_min_bp": 20.0,
+        "minor_market_share": 0.25,
+        "five_name_count": 5, "five_name_share": {"core": 0.35, "new": 0.50},
+        # Recovery assumed in jump-to-recovery (not given in the methodology).
+        "recovery": {"senior": 0.40, "sub": 0.20},
+        # Liquidation: Graph 25 corporate basic charge (% of MV) by debt outstanding ($bn)
+        # and spread (bp); Table 27 sovereigns; Table 26 issue-size overlay.
+        "liq_spreads": [0, 250, 500, 750, 1000, 2000, 3000],
+        "liq_debt_bn": [0.5, 1.0, 3.0, 5.0],
+        "liq_corporate": [[9.6, 10.8, 12.0, 13.2, 14.4, 19.2, 24.0],
+                          [8.3, 9.4, 10.4, 11.5, 12.5, 16.7, 20.9],
+                          [5.6, 6.4, 7.1, 7.9, 8.6, 11.6, 14.6],
+                          [3.0, 3.5, 3.9, 4.4, 4.8, 6.6, 8.4]],
+        "liq_sov_spreads": [0, 50, 200, 500, 1000, 3000],
+        "liq_sovereign": [0.20, 0.20, 1.00, 3.00, 7.50, 15.00],
+        "liq_sub_factor": 0.30,
+        "liq_issue_breaks": [0.05, 0.10],
+        "liq_issue_factor_mid": 1.5,
+        "liq_high_spread_bp": 500.0,
+        "liq_em_floor": 0.05,
+        "liq_cap": 1.00,
+        # Credit ETF liquidation (D): long max(2%, 2 x holding^2), short 5% x (days - 1).
+        "etf_long_min": 0.02, "etf_conc_mult": 2.0, "etf_long_cap": 1.0,
+        "etf_short_rate": 0.05, "etf_short_cap": 3.0,
+        # Table 22 credit ETF classes: [macro up, macro down, RV up, RV down, minor market].
+        "etf_classes": {
+            "Investment Grade": [0.075, -0.075, 0.05, -0.05, 0.03],
+            "Short Term Credit": [0.05, -0.05, 0.05, -0.05, 0.03],
+            "Inverse Credit": [-0.10, 0.15, 0.05, -0.05, 0.03],
+            "Credit": [0.10, -0.15, 0.05, -0.05, 0.03],
+            "Mortgage": [0.15, -0.15, 0.15, -0.15, 0.03],
+            "Muni": [0.10, -0.10, 0.05, -0.05, 0.03],
+            "Other Muni": [0.15, -0.15, 0.05, -0.05, 0.03],
+            # Table 55 lists named investment-grade ETFs at 8%.
+            "Investment Grade (named)": [0.08, -0.08, 0.05, -0.05, 0.03],
+        },
+        "default_etf_class": "Credit",
+    },
+
+    # -----------------------------------------------------------------------
+    # Interest-rate stress (methodology pp.30-34, Appendix 5)
+    # -----------------------------------------------------------------------
+    "rates": {
+        "rate_shift_bp": 300.0,
+        "parallel_floor_bp": {"default": 40.0, "JPY": 20.0},
+        # EUR government floors (bp) by tenor (years) and issuer country.
+        "eur_govt_floors": {"Germany": [[2, 25.0], [5, 38.0], [10, 45.0]],
+                            "France": [[5, 55.0], [10, 60.0]],
+                            "Italy": [[2, 90.0], [5, 100.0], [10, 110.0]],
+                            "Spain": [[0, 75.0], [40, 75.0]]},
+        "short_term_years": 5.0,
+        "dispersion_bp": {"USD": 6.5, "default": 5.0},
+        "bucket_edges": [0, 2, 5, 10, 20, 30, 1000],
+        "basis_tenors": [2, 5, 10, 20, 30],
+        "basis_bp": {"USD": [11.0, 10.0, 10.0, 10.0, 4.0]},
+        "basis_default_bp": 20.0,
+        # Yield curves (percent) by currency and tenor in years. Missing currencies are
+        # derived from IR-only sovereign bonds in the book, then fall back to default_rate.
+        "curves": {},
+        "default_rate": 4.0,
+        # Bond ETFs carry rate risk at their duration (Non-GLB rule, p.33). Credit ETFs are
+        # included by default; switch off to stress them through the credit tables only.
+        "credit_etfs_in_ir": True,
+        # Table 31: GLB-style price shocks (percent) [spot parallel, spot term, spot curvature,
+        # combo parallel, combo term, combo curvature] and rate exposure, by group.
+        "etf_groups": {
+            "Long Dated": [[6.2, 3.0, 3.0, 6.2, 1.4, 0.8], "USD"],
+            "Intermediate Dated": [[2.9, 0.7, 0.7, 2.9, 0.2, 0.0], "USD"],
+            "Short Dated (1-3 months)": [[0.1, 0.1, 0.1, 0.1, 0.0, 0.0], "USD"],
+            "Short Dated": [[0.8, 0.3, 0.3, 0.8, 0.3, 0.1], "USD"],
+            "TIPS": [[2.9, 0.7, 0.7, 2.9, 0.2, 0.0], "USD"],
+            "TIPS Long Term": [[8.2, 4.1, 4.1, 8.2, 2.1, 1.5], "USD"],
+            "Long Term Treasury STRIPS": [[8.2, 4.1, 4.1, 8.2, 2.1, 1.5], "USD"],
+            "Broad": [[2.1, 0.4, 0.3, 2.1, 0.1, 0.0], "USD"],
+            "Gov/Corp Short Dated": [[1.2, 0.2, 0.2, 1.2, 0.3, 0.0], "USD"],
+            "Gov/Corp Intermediate Dated": [[2.9, 0.7, 0.7, 2.9, 0.2, 0.0], "USD"],
+            "Gov/Corp Long Dated": [[6.2, 3.0, 3.0, 6.2, 1.4, 0.8], "USD"],
+            "Emerging": [[13.0, 5.0, 5.0, 13.0, 5.0, 2.0], "GLB"],
+            "Global Long Term": [[5.0, 2.0, 2.0, 5.0, 2.0, 1.0], "GLB"],
+            "Global Short Term": [[4.0, 2.0, 2.0, 4.0, 2.0, 1.0], "GLB"],
+            "Asia ex Japan": [[3.0, 2.0, 2.0, 3.0, 2.0, 1.0], "GLB"],
+            "Canadian Gov Bonds": [[1.3, 0.3, 0.1, 1.3, 0.3, 0.2], "CAD"],
+            "German Gov Bonds": [[4.2, 0.8, 0.8, 4.2, 0.3, 0.0], "EUR"],
+            "UK Gov Bonds": [[8.3, 1.9, 1.9, 8.3, 1.9, 0.7], "GBP"],
+            "Italy Gov Bonds": [[3.0, 0.3, 0.2, 3.0, 0.0, 0.1], "EUR"],
+            "Japan Gov Bonds": [[1.6, 0.4, 0.2, 1.4, 0.0, 0.2], "JPY"],
+            "Default": [[15.0, 5.0, 5.0, 15.0, 5.0, 2.0], "GLB"],
+        },
+    },
+
+    # -----------------------------------------------------------------------
     # Top-level aggregation
     # -----------------------------------------------------------------------
     "aggregation": {"top_n": 2},

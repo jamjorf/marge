@@ -1,0 +1,9 @@
+symbol,issuer_id,debt_outstanding,issue_size,market_cap,adv
+ACME30,Acme Industrial,12,1500000000,,
+ACME35S,Acme Industrial,12,750000000,,
+BIGBANK37,Big Bank Corp,250,2500000000,,
+HYCO31,HY Holdco,1.2,600000000,,
+EMCO32,EM Utility,4,800000000,,
+LQD,,,,30000000000,30000000
+HYG,,,,16000000000,35000000
+IEF,,,,35000000000,8000000

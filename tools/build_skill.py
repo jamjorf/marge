@@ -23,6 +23,8 @@ TEMPLATES = {
                      "implied_vol,multiplier\n",
     "securities.csv": "symbol,name,asset_id,issuer_id,country,sector,market_cap,adv,price,currency,is_etf,otc\n",
     "baskets.csv": "basket,symbol,weight\n",
+    "bonds.csv": "symbol,type,quantity,price,accrued,coupon,maturity,yield,duration,issuer,seniority,sector,country,"
+                 "currency,debt_outstanding,issue_size,dv01,tenor\n",
     "config.toml": 'base_currency = "USD"\n\n[market]\nvix = 15.0\nvix_ema = 15.0\nrate = 0.04\n\n[fx_rates]\n',
 }
 
