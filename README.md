@@ -16,9 +16,11 @@ Total requirement = sum of the 2 largest asset-class losses
 ```
 
 Asset classes are equity, credit, convertibles, interest rates, FX and
-commodities. `marge` fully implements **equity** (stocks, ETFs including
-leveraged and inverse ETFs, and listed options) and **FX**. Losses for the other
-classes can be supplied as inputs so the aggregation stays complete.
+commodities. `marge` implements **equity** (stocks, ETFs including leveraged
+and inverse ETFs, and listed options), **credit** and **interest rates**
+(corporate, sovereign and agency bonds, credit and rates ETFs, rate futures and
+swaps) and **FX**. Losses for convertibles and commodities can be supplied as
+inputs so the aggregation stays complete.
 
 ---
 
@@ -122,7 +124,7 @@ One row per position.
 | `symbol` | yes | Instrument identifier. Stocks and ETFs should match the security master. |
 | `quantity` | yes | Signed quantity (shares or contracts). Negative means short. |
 | `price` | yes* | Price in the instrument's currency. *Taken from the security master if omitted.* |
-| `type` | no | `stock`, `etf` or `option`. Any other value (`bond`, `future`, `unknown`, ...) is charged a flat rate (see add-ons). Defaults to `etf` when the symbol has holdings in the basket file, otherwise `stock`. |
+| `type` | no | `stock`, `etf` or `option`; a bond type (`corporate`, `treasury`, `agency`, `municipal`, `IG corporate`, ...), `bond_etf` or `bond_future` / `swap` (see [Bonds, bond ETFs and rate products](#5-bonds-bond-etfs-and-rate-products)). Any other value (`future`, `unknown`, ...) is charged a flat rate (see add-ons). Defaults to `etf` when the symbol has holdings in the basket file, otherwise `stock`. An `etf` whose ticker is a known bond ETF (LQD, HYG, TLT, AGG, ...) and has no holdings file is treated as a bond ETF. |
 | `basket` | no | For ETFs: the basket in `baskets.csv` used to explode the ETF into constituents. Defaults to the ETF's own symbol. Leveraged and inverse ETFs on an index point at the same basket as the plain ETF. |
 | `leverage` | no | ETF leverage factor (`3`, `-3`, `2`, `-1`, ...). Default 1. For options, the leverage of the underlying ETF. On a stock it acts as a delta multiplier. |
 | `currency` | no | Trading currency. Defaults to the security master, then to the base currency. |
@@ -189,6 +191,59 @@ HKD = 0.128
 ```
 
 ---
+
+### 5. Bonds, bond ETFs and rate products
+
+Fixed-income rows go in the same positions file. A broker or index export
+usually works as is: `marge` recognises columns such as `Face`, `Clean price`,
+`Accrued per 100`, `Coupon (%)`, `Maturity`, `Yield to worst (%)`,
+`Effective duration`, `DV01s (USD)`, `Asset type` and `Market value (USD)`.
+When a bond has no ticker, its `CUSIP`, `ISIN` or description becomes the
+symbol. Any bond attribute can also come from the security master, keyed by
+the same symbol.
+
+| column | applies to | description |
+|---|---|---|
+| `quantity` | all | Bonds: face value (negative = short). ETFs: shares. Futures: contracts (informational). |
+| `price`, `accrued` | bonds | Clean price and accrued interest per 100 face. Accrued is computed from the coupon schedule if omitted. |
+| `coupon`, `maturity`, `frequency` | bonds | Coupon in percent, maturity date, coupons per year (default 2). |
+| `yield` | bonds | Yield to worst in percent. Solved from the price if omitted (and vice versa). |
+| `spread` | bonds | Credit spread in bp. Defaults to yield minus the currency curve at the bond's maturity. |
+| `duration` | bonds, ETFs | Effective duration. For bonds it scales the revaluation when it differs from the bullet duration (callables); a bond is flagged callable when it is below 85% of the bullet duration. For bond ETFs it sets the tenor of the rate exposure. |
+| `dv01` | ETFs, futures | P&L for a 1bp fall in yields (long = positive). Required for futures and swaps; for ETFs it defaults to value × duration × 1bp. |
+| `tenor` | futures, swaps | Tenor in years of the rate exposure (or give `maturity`). Futures count against bonds in the basis test. |
+| `market_value` | bonds | Dirty market value. Defaults to face × (clean + accrued) / 100. |
+| `issuer`, `issuer_type`, `seniority` | bonds | Issuer (curve and concentration grouping; derived from the description if omitted), `corporate` / `sovereign` / `agency` / `municipal` / `securitized` (derived from `type`), `senior` or `sub`. |
+| `country`, `sector` | bonds | Market of issue (core vs new market, marginability) and sector. Index sector names (`Banking`, `Communications`, `Consumer Cyclical`, ...) are mapped to GICS level 1. |
+| `debt_outstanding` | bonds | Issuer's total debt in $bn (or in currency units). Sets the liquidation charge; missing means the smallest, most punitive bucket. |
+| `issue_size` | bonds | Face outstanding of the issue. Holding over 5% of an issue raises the liquidation charge; missing means under 5%. |
+| `callable`, `defaulted` | bonds | Flags (true/false). |
+| `credit_class`, `rates_group` | bond ETFs | Override the ETF's credit class (Table 22: `Investment Grade`, `Short Term Credit`, `Inverse Credit`, `Credit`, `Mortgage`, `Muni`, `Other Muni`) or rates group (Table 31: `Long Dated`, `Intermediate Dated`, `Broad`, `Emerging`, ...). |
+
+For credit ETFs held long, add `market_cap` (fund AUM) to the security master;
+for any credit ETF, `adv` (shares). They drive the ETF liquidation charge.
+
+Rates curves go in the config, in percent by tenor in years:
+
+```toml
+[rates.curves.USD]
+"0.25" = 4.70
+"2" = 4.80
+"10" = 5.10
+"30" = 5.50
+```
+
+Without a curve, `marge` uses the yields of the US, Canadian, French or German
+government bonds in the book for that currency, and otherwise a flat
+`rates.default_rate`. The curve sets both the default spreads and the rate
+level that the shocks scale with, so give it whenever you can.
+
+An example bond book is in `examples/bonds/`:
+
+```bash
+marge run -p examples/bonds/positions.csv -s examples/bonds/securities.csv \
+          -c examples/bonds/config.toml --as-of 2026-11-16
+```
 
 ## Command line
 
@@ -275,6 +330,8 @@ and the `scripts/marge_cli.py` launcher). The build script adds a copy of the
 | `total_requirement` | Stress requirement plus add-ons. This is the margin the account must hold. |
 | `stress_requirement` | Sum of the two largest asset-class losses plus SRSS of the rest. |
 | `equity.*` | Equity requirement = worst of {macro, sector, relative value, concentration, theta} + liquidity. |
+| `credit.*` | Credit requirement = worst of {macro, sector, relative value, concentration} + liquidation. |
+| `rates.*` | Interest-rate requirement = SRSS of {yield curve shock, dispersion, basis}, with the yield-curve components. |
 | `fx.*` | Worst of {base-currency move, two-currency move, pegged currency}. |
 | `exposure.max_gross_leverage` | Gross market value ÷ requirement: the gross leverage the account could run if its equity just covered the requirement. |
 | `exposure.requirement_pct_gross` | Requirement as a percentage of gross market value. |
@@ -417,12 +474,104 @@ The FX requirement is the worst of three tests:
 * **Pegged currency.** One peg breaks: ±15% for HKD, DKK, SGD and CNY/CNH, and
   ±30% for AED, BGN, MYR, QAR and SAR. Take the largest single loss.
 
+### Credit
+
+Credit requirement = worst of {macro, sector, relative value, concentration} +
+liquidation. Bonds are revalued in full: each cash flow is discounted at the
+bond's yield plus the spread shock. Credit curves are issuer × seniority.
+Credit ETFs are **not** exploded into holdings. Each takes fixed price moves for
+its class (Table 22; Table 55 names specific ETFs):
+
+| class | macro up | macro down | RV up / down | minor market |
+|---|---|---|---|---|
+| Investment Grade (LQD and the other ETFs named in Table 55: 8%) | +7.5% | −7.5% | ±5% | 3% |
+| Short Term Credit | +5% | −5% | ±5% | 3% |
+| Inverse Credit (SJB) | −10% | +15% | ±5% | 3% |
+| Credit (all other, e.g. HYG) | +10% | −15% | ±5% | 3% |
+| Mortgage | +15% | −15% | ±15% | 3% |
+| Muni (MUB, TFI, ...) | +10% | −10% | ±5% | 3% |
+| Other Muni | +15% | −15% | ±5% | 3% |
+
+Tickers the methodology does not name (VCIT, VCLT, HYG, AGG, ...) get a class
+from `marge/fi_etfs.py` and a warning; override with `credit_class`.
+
+* **Macro** = worst of four spread shocks + worst seniority shock.
+  (a) widening: core curves +100% of spread, new markets +150% (20bp minimum),
+  ETFs at macro down; (b) tightening: core −30%, new −60%, ETFs at macro up;
+  (c) steepening and (d) flattening: spreads × (1 ± Table 19 move by term:
+  −30% at 0y to +40% at 30y), plus the ETF minor-market move. Core positions
+  net across the book; new-market positions net only within their country,
+  only losses count, and core and new markets do not offset. Seniority: senior
+  +7.5% / sub −7.5% of spread, or senior −10% / sub +10%.
+* **Sector**: the same four shocks (no 150% for new markets) by GICS level-1
+  sector; the two largest sector losses plus the ETF minor-market move.
+* **Relative value**: the two largest of spread basis (each curve ±12% of
+  spread, 15bp minimum), term-structure basis (Table 21), senior vs sub basis
+  (±2.25% / ±3%, issuers with both), index basis (CDS indices; zero, not
+  modelled) and CDS/bond basis (±7.5%, 5bp minimum), each summed by name with
+  no offset, plus the ETF RV shock.
+* **Concentration**: single name = worst issuer crash or surge + 25% of the
+  macro widening (or tightening) loss + the ETF minor-market move. Crash by
+  spread (core / new markets, Tables 23-24): under 125bp +500bp; 125-200bp
+  interpolated to jump-to-recovery; 200-500bp jump to recovery; 500-1,000bp
+  interpolated to jump to zero; above that jump to zero (callables under 200bp
+  go straight to recovery). Surge: spreads −80% (20bp minimum). Five names =
+  35% (new markets 50%) of the five worst issuer losses, plus the minor-market
+  moves. Core sovereigns other than Greece, Ireland, Italy, Portugal and Spain
+  are exempt.
+* **Liquidation**: corporates (1 + 30% if sub) × Graph 25 basic charge (by
+  issuer debt outstanding and spread, 3% to 24% of value) × Table 26 issue-size
+  overlay (×1.5 on the part between 5% and 10% of the issue, 100% above, or
+  above 5% when the spread exceeds 500bp); sovereigns Table 27 (0.2% at tight
+  spreads up to 15%); 5% floor for new-market bonds; charge plus the bond's loss
+  in the dominant scenario capped at 100%. Credit ETFs: longs max(2%,
+  2 × (holding / AUM)²), shorts 5% × (days to liquidate − 1), capped at 300%.
+
+US, Canadian, French and German government bonds take only rates and FX
+shocks.
+
+### Interest rates
+
+IR requirement = SRSS of {yield curve shock, vol shock, yield curve dispersion,
+basis} + vega liquidation.
+
+* **Shock size.** Every shock is a percentage of (rate + 300bp) at its tenor:
+  with 10-year rates at 100bp, a 10% shock moves rates 40bp. Parallel moves are
+  floored at 40bp (JPY 20bp; EUR government floors for Bunds, OATs, BTPs and
+  Bonos). The percentages are the Appendix 5 tables for USD, EUR, GBP, CHF, JPY,
+  CAD, AUD and NZD (`marge/ir_tables.py`); other currencies use the USD table.
+* **Yield curve shock** = worst of parallel (up/down), term (flat/steep) and
+  curvature (down/up), each computed separately for short (under 5 years) and
+  long products, and the 27 combination scenarios. Positions net within a
+  currency curve; only losses add across curves.
+* **Positions.** Bonds are revalued cash flow by cash flow. Bond ETFs with a
+  single-currency rate exposure are a forward at their duration (DV01 × the
+  shock at that tenor); global (GLB) ETFs, and rates ETFs without a duration,
+  take the Table 31 price shocks of their group. Futures and swaps enter by
+  DV01 at their tenor. Credit ETFs are included by default
+  (`rates.credit_etfs_in_ir`).
+* **Dispersion**: each tenor bucket ±6.5bp (USD; 5bp others); the bucket losses
+  are combined by SRSS.
+* **Basis**: bonds only, by tenor bucket (<2y, 2-5y, 5-10y, 10-20y, 20-30y,
+  >30y), shocked 11/10/10/10/4bp for USD (20bp others), scaled by
+  min(1, futures DV01 / bond DV01) when bonds and futures are opposite. With no
+  futures the charge is zero.
+* **Vol and vega liquidation** are zero: bond options are non-marginable.
+
 ### Aggregation and add-ons
 
-The asset-class losses (equity and FX computed, others from
+The asset-class losses (equity, credit, rates and FX computed, others from
 `[external_losses]`) are combined as the two largest plus SRSS of the rest.
 Positions of an unsupported `type` are charged a flat rate: 100% of value for
 longs, and `3 × max(price, $2.50)` per share for shorts.
+
+Bonds that are not marginable are charged the same flat rate (100% of value
+for longs; 3 × price per 100 face for shorts) and are left out of the stress
+tests: municipal bonds (unless `fixed_income.muni_marginable = true`),
+securitized products, defaulted bonds, long positions in bonds issued by the
+clearing broker (`fixed_income.house_issuers`, default Goldman Sachs), bonds
+from markets or in currencies outside the marginable lists, and corporate
+bonds priced at 30 or below.
 
 ---
 
@@ -462,6 +611,23 @@ etf_home_country = "United States"
 
 [aggregation]
 top_n = 2
+
+[fixed_income]
+muni_marginable = false          # flat-rate municipal bonds (non-marginable list)
+house_issuers = ["Goldman Sachs"]
+agency_treatment = "corporate"   # or "sovereign"
+
+[credit.recovery]                # jump-to-recovery (not given in the methodology)
+senior = 0.40
+sub = 0.20
+
+[rates]
+credit_etfs_in_ir = true
+default_rate = 4.0
+
+[rates.curves.USD]
+"2" = 4.80
+"10" = 5.10
 ```
 
 ## Validation
@@ -486,9 +652,14 @@ option paths (vol scenarios, theta, vol basis, vol surface, option liquidity)
 follow the methodology but could not be checked against the reference, because
 it held no options.
 
+The credit and interest-rate stresses follow the methodology text and tables
+but have not yet been checked against broker output. Ask the broker for a run
+on a bond portfolio to calibrate them the way the equity engine was.
+
 Unit tests cover the methodology's worked examples, for instance the two-stock
-macro example (−18,680) and the SRSS illustration (1,000 × $100 → $3,162). Run
-them with:
+macro example (−18,680), the SRSS illustration (1,000 × $100 → $3,162), the
+rate-regime examples ((301.14 + 300) × −4.2% = −25bp) and the issue-size overlay
+(6% of an issue → 1.083). Run them with:
 
 ```bash
 python -m unittest discover -s tests
@@ -512,9 +683,18 @@ python -m unittest discover -s tests
   aggregation formulas follow the methodology text. Where that text is
   ambiguous, `marge` makes a reasonable choice: for example, the option class is
   inferred from market cap when `liq_class` is not given.
-* **Not modelled.** Credit, interest rates, commodities, convertibles, crypto,
-  VIX products and special add-ons (SPACs, high-risk names, non-marginable
-  products) are not modelled. Supply their losses through `[external_losses]`,
+* **Credit and rates readings.** Where the methodology is silent or ambiguous,
+  `marge` makes these choices, each of which can be changed in the config:
+  recovery of 40% senior / 20% sub; "JTR − 10%" read as recovery minus 10
+  points; credit ETFs carry rate risk at their duration; agencies and
+  supranationals are treated as corporates; the sector test takes each sector's
+  worst scenario; "for callables under 200bp, A and B are not applicable" read
+  as jump to recovery; the CDS/bond basis test is applied to bonds even without
+  CDS positions; the dispersion test uses the six standard tenor buckets; the
+  liquidation cap uses the macro scenario only.
+* **Not modelled.** CDS (single-name and index), convertibles, commodities,
+  crypto, VIX products, rate options and special add-ons (SPACs, high-risk
+  names) are not modelled. Supply their losses through `[external_losses]`,
   or mark positions with an unsupported `type` to apply the flat rate.
 * **Parameters can change.** The defaults reflect the methodology tables plus
   the country-group assignments observed in recent production output. Brokers

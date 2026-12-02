@@ -1,6 +1,6 @@
 ---
 name: marge
-description: Calculates the risk-based (stress-test) portfolio margin requirement and maximum gross leverage for an equity book - stocks, ETFs (leveraged and inverse ETFs exploded into their holdings), listed options and FX - using a prime-broker portfolio-margin methodology (macro, sector, relative-value, concentration and liquidity stress tests, combined as the two largest asset-class losses plus the square root of the sum of squares of the rest). Use this skill whenever the user asks how much margin, house requirement or leverage a prime broker would give on a portfolio, wants to stress-test or size a long/short or hedged book, compares how hedges, ETF overlays or position changes move the margin, wants the largest gross exposure a given amount of equity supports, or asks what drives a risk-based margin number - even if they only paste or upload holdings and ask "what leverage can I get?"
+description: Calculates the risk-based (stress-test) portfolio margin requirement and maximum gross leverage for an equity or fixed-income book - stocks, ETFs (leveraged and inverse ETFs exploded into their holdings), listed options, corporate/sovereign/agency bonds, credit and rates ETFs, rate futures and FX - using a prime-broker portfolio-margin methodology (macro, sector, relative-value, concentration and liquidity stress tests, combined as the two largest asset-class losses plus the square root of the sum of squares of the rest). Use this skill whenever the user asks how much margin, house requirement or leverage a prime broker would give on a portfolio, wants to stress-test or size a long/short or hedged book, compares how hedges, ETF overlays or position changes move the margin, wants the largest gross exposure a given amount of equity supports, or asks what drives a risk-based margin number - even if they only paste or upload holdings and ask "what leverage can I get?"
 ---
 
 # marge: risk-based portfolio margin
@@ -41,10 +41,19 @@ One row per position, with columns `symbol, quantity, price, type`
   `leverage` (`3`, `-3`, `2`, `-1`, ...; 1 for plain ETFs).
 * Options need `underlying, put_call, strike, expiry, implied_vol` and
   optionally `multiplier` (default 100).
-* Anything that is not a stock, ETF or option (bonds, futures, swaps, crypto)
-  can be given with its real `type`. It is charged a flat rate: 100% of value
-  for longs, and 3 × max(price, $2.50) per share for shorts. Tell the user that
-  these products are outside the stress model.
+* Bonds: `type` such as `corporate`, `IG corporate`, `treasury`, `agency` or
+  `municipal`; `quantity` = face, `price` = clean price per 100, plus `coupon`,
+  `maturity` and `yield` (or price), ideally `duration`, `issuer`, `seniority`,
+  `sector`, `country`, `debt_outstanding` ($bn) and `issue_size`. Bond ETFs
+  (LQD, HYG, MUB, TLT, AGG, ...) as `etf` with a `duration`. Treasury futures
+  and swaps as `bond_future` / `swap` with `dv01` and `tenor`. Give the
+  Treasury curve under `[rates.curves.USD]` in the config. Broker exports with
+  columns like `Face`, `Clean price`, `Coupon (%)`, `Yield to worst (%)`,
+  `DV01s (USD)` usually load as they are. See `references/inputs.md`.
+* Anything else (CDS, commodity futures, crypto, rate options) can be given
+  with its real `type`. It is charged a flat rate: 100% of value for longs, and
+  3 × max(price, $2.50) per share for shorts. Tell the user that these
+  products are outside the stress model.
 
 Uploaded spreadsheets and broker statements usually just need renaming and
 cleaning with pandas. The loader accepts `.csv` or `.xlsx` and common column
@@ -179,6 +188,17 @@ How to read the components (see `references/guide.md` for the formulas):
   market caps take much larger shocks.
 * **Liquidity.** Positions over one day of average volume, OTC names, options
   vega, and non-US ETF create/redeem fees.
+* **Credit.** Credit ETFs are not exploded: they move by fixed percentages
+  (e.g. LQD +8%, HYG +10% when spreads tighten) while bonds move by a share of
+  their own spread, so bond-versus-ETF hedges leave a large residual. Every
+  credit scenario carries a 3-5% ETF charge, so the four scenarios often land
+  close together. Bond liquidation (3%+ of value, much more for small issuers)
+  is added on top.
+* **Interest rates.** Shocks are a percentage of (rate + 300bp); a DV01-neutral
+  book still pays for curve mismatches, because ETFs sit at their duration
+  while bonds are revalued cash flow by cash flow.
+* **Flat rates.** Municipal bonds, long bonds issued by the clearing broker
+  (Goldman Sachs by default), securitized and defaulted bonds are charged 100%.
 
 ### Caveats to state when relevant
 
@@ -188,9 +208,11 @@ How to read the components (see `references/guide.md` for the formulas):
 * Option paths (vol scenarios, vol surface, option liquidity, theta) follow the
   methodology but were not validated against broker output. The cash, ETF and
   FX paths were.
-* Credit, rates, commodities, convertibles, crypto and special add-ons (SPACs,
-  restricted or non-marginable names) are outside the model unless added as
-  external losses or charged at the flat rate.
+* The credit and rates stresses follow the methodology text and tables but
+  have not been checked against broker output; the assumptions are listed in
+  the guide. CDS, commodities, convertibles, crypto and special add-ons (SPACs,
+  restricted names) are outside the model unless added as external losses or
+  charged at the flat rate.
 
 ## Reference files
 

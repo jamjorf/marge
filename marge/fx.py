@@ -13,8 +13,16 @@ from .model import Model
 
 def fx_exposures(model: Model) -> pd.Series:
     base = model.params["base_currency"]
-    ccy = model.assets["currency"].to_numpy(dtype=str)[model.l_asset]
-    s = pd.Series(model.l_delta).groupby(ccy).sum()
+    if model.n_lines:
+        ccy = model.assets["currency"].to_numpy(dtype=str)[model.l_asset]
+        s = pd.Series(model.l_delta).groupby(ccy).sum()
+    else:
+        s = pd.Series(dtype=float)
+    fi = model.fi
+    if fi is not None and not fi.empty:
+        F = fi.table
+        f = F[F["kind"].isin(["bond", "bond_etf"]) & (F["flat_reason"].fillna("") == "")]
+        s = s.add(f.groupby("currency")["mv"].sum(), fill_value=0.0)
     return s.drop(base, errors="ignore")
 
 

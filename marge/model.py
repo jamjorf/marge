@@ -25,15 +25,18 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .fixed_income import (BOND_ETF_TYPES, RATE_LINEAR_TYPES, FixedIncome, build_fixed_income, is_bond_type)
+from .fi_etfs import is_bond_etf
 from .params import COUNTRY_ALIASES, FINANCIAL_SECTORS
 from .pricing import bs_delta, bs_price, bs_vega
 
 # Column aliases accepted in the input files (lower-case).
 POSITION_COLUMNS = {
     "symbol": ["symbol", "ticker", "ric", "id", "asset symbol"],
-    "quantity": ["quantity", "qty", "shares", "position", "contracts"],
-    "price": ["price", "closing price", "last", "close"],
-    "type": ["type", "security type", "kind", "instrument"],
+    "quantity": ["quantity", "qty", "shares", "position", "contracts", "face", "face value", "notional",
+                 "face / shares (direction a sign)", "par amount"],
+    "price": ["price", "closing price", "last", "close", "clean price"],
+    "type": ["type", "security type", "kind", "instrument", "asset type", "asset_type"],
     "underlying": ["underlying", "underlyer", "underlying symbol", "underlyer symbol"],
     "basket": ["basket", "index", "reference", "holdings"],
     "leverage": ["leverage", "leverage factor", "lev"],
@@ -75,6 +78,8 @@ BASKET_COLUMNS = {
 }
 
 LINEAR_TYPES = {"stock", "etf", "equity", "adr", "fund", "etp", "etn"}
+FI_KINDS = ("bond", "bond_etf", "rate_linear")
+SYMBOL_FALLBACKS = ["cusip", "isin", "sedol", "figi", "description", "name"]
 OPTION_TYPES = {"option", "call", "put", "opt"}
 
 
@@ -146,6 +151,7 @@ class Model:
     issuers: pd.DataFrame
     warnings: list = field(default_factory=list)
     securities_given: set = field(default_factory=set)   # symbols present in the input master
+    fi: FixedIncome | None = None                         # bonds, bond ETFs and rate products
 
     # ---------------------------------------------------------------- arrays
     def __post_init__(self):
@@ -338,6 +344,11 @@ def build_model(positions, securities=None, baskets=None, params: dict | None = 
     # -------------------------------------------------------------- positions
     pos_raw = _read_table(positions)
     pos = _standardise(pos_raw, POSITION_COLUMNS, ["symbol", "quantity"], "positions").reset_index(drop=True)
+    if pos["symbol"].isna().any():
+        lookup = {str(c).strip().lower(): c for c in pos_raw.columns}
+        for alias in SYMBOL_FALLBACKS:
+            if alias in lookup:
+                pos["symbol"] = pos["symbol"].fillna(pos_raw[lookup[alias]].reset_index(drop=True))
     pos["symbol"] = pos["symbol"].astype(str).str.strip()
     pos["quantity"] = pd.to_numeric(pos["quantity"], errors="coerce").fillna(0.0)
 
@@ -354,6 +365,15 @@ def build_model(positions, securities=None, baskets=None, params: dict | None = 
                 raw_type = "stock"
         if raw_type in OPTION_TYPES:
             kind = "option"
+        elif raw_type in BOND_ETF_TYPES:
+            kind = "bond_etf"
+        elif raw_type in RATE_LINEAR_TYPES:
+            kind = "rate_linear"
+        elif is_bond_type(raw_type):
+            kind = "bond"
+        elif raw_type in LINEAR_TYPES and sym not in basket_map and str(r.get("basket", "") or "") in ("", "nan") \
+                and is_bond_etf(sym):
+            kind = "bond_etf"
         elif raw_type in LINEAR_TYPES:
             kind = "etf" if raw_type in {"etf", "fund", "etp", "etn"} else "stock"
         else:
@@ -368,9 +388,11 @@ def build_model(positions, securities=None, baskets=None, params: dict | None = 
         price = float(price) if price is not None and not pd.isna(price) else None
         rec = dict(pos=i, symbol=sym, kind=kind, quantity=qty, currency=ccy, fx=fx, name=r.get("name"),
                    leverage=1.0, units=0.0, spot=np.nan, strike=np.nan, t=0.0, vol=np.nan,
-                   is_call=False, div=0.0, mv=0.0, reference=sym, basket=None)
+                   is_call=False, div=0.0, mv=0.0, reference=sym, basket=None, raw_type=raw_type)
         lev = r.get("leverage")
-        if kind == "option":
+        if kind in ("bond", "rate_linear"):
+            rec["spot"] = price if price is not None else np.nan
+        elif kind == "option":
             und = r.get("underlying")
             if und is None or pd.isna(und):
                 raise InputError(f"option {sym}: missing underlying")
@@ -423,11 +445,18 @@ def build_model(positions, securities=None, baskets=None, params: dict | None = 
     P = pd.DataFrame(rows)
     if P.empty:
         raise InputError("positions: no rows")
+    try:
+        fi = build_fixed_income(pos_raw.reset_index(drop=True), P, sec_raw, params, as_of)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    if not fi.empty:
+        P.loc[fi.table.index, "mv"] = fi.table["mv"].to_numpy()
+        warnings.extend(fi.warnings)
 
     # ------------------------------------------------------------------ lines
     line_rows = []
     for rec in rows:
-        if rec["kind"] == "flat":
+        if rec["kind"] == "flat" or rec["kind"] in FI_KINDS:
             continue
         if rec["basket"] is not None:
             for sym, w in basket_map[rec["basket"]]:
@@ -514,4 +543,4 @@ def build_model(positions, securities=None, baskets=None, params: dict | None = 
     P["ref_group"] = [int(S.at[r, "group"]) for r in P["reference"]]
     P["ref_country"] = [S.at[r, "country"] for r in P["reference"]]
     return Model(params=params, positions=P, lines=L, securities=S, assets=A, issuers=I,
-                 warnings=warnings, securities_given=set(sec.index))
+                 warnings=warnings, securities_given=set(sec.index), fi=fi)

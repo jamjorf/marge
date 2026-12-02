@@ -1,0 +1,18 @@
+base_currency = "USD"
+
+[market]
+vix = 16.0
+vix_ema = 15.5
+
+# Treasury par yields (percent) by tenor in years. Without this table marge
+# derives the curve from the Treasuries in the book.
+[rates.curves.USD]
+"0.25" = 4.70
+"1" = 4.75
+"2" = 4.80
+"3" = 4.86
+"5" = 4.95
+"7" = 5.02
+"10" = 5.10
+"20" = 5.40
+"30" = 5.50

@@ -1,0 +1,13 @@
+symbol,type,quantity,price,accrued,coupon,maturity,yield,duration,issuer,seniority,sector,country,currency,dv01,tenor,name
+US912828ZZ1,treasury,5000000,97.25,0.80,4.00,2030-02-28,4.88,3.0,,,,United States,USD,,,US Treasury 4% 2030
+US91282CMM0,treasury,4000000,96.94,1.20,4.625,2035-02-15,5.08,6.7,,,,United States,USD,,,US Treasury 4.625% 2035
+ACME30,corporate,3000000,98.40,0.20,5.15,2030-05-01,5.66,3.1,Acme Industrial,senior,Capital Goods,United States,USD,,,Acme Industrial 5.15% 2030
+ACME35S,corporate,2000000,95.10,1.10,6.00,2035-06-15,6.85,6.4,Acme Industrial,sub,Capital Goods,United States,USD,,,Acme Industrial 6% sub 2035
+BIGBANK37,corporate,3000000,97.80,0.85,5.86,2037-09-24,6.10,7.1,Big Bank Corp,senior,Banking,United States,USD,,,Big Bank 5.86% 2037
+HYCO31,hy corporate,2000000,91.25,0.28,6.25,2031-04-30,8.66,3.7,HY Holdco,senior,Communications,United States,USD,,,HY Holdco 6.25% 2031
+EMCO32,corporate,1500000,94.00,1.00,6.50,2032-03-01,7.90,4.5,EM Utility,senior,Utility,Mexico,USD,,,EM Utility 6.5% 2032
+CITY45,municipal,2000000,92.01,1.97,5.25,2045-01-01,5.98,10.4,City of Example,,,United States,USD,,,City GO 5.25% 2045
+LQD,etf,-60000,102.80,,,,,7.6,,,,,USD,,,iShares iBoxx IG Corporate
+HYG,etf,-25000,76.70,,,,,3.2,,,,,USD,,,iShares iBoxx HY Corporate
+IEF,etf,-20000,95.00,,,,,7.1,,,,,USD,,,iShares 7-10y Treasury
+TYH7,bond_future,-30,,,,,,,,,,United States,USD,-2300,7.5,10y Treasury note future (30 lots)

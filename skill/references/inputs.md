@@ -10,6 +10,7 @@
 6. [Country names and groups](#country-names-and-groups)
 7. [Sourcing data](#sourcing-data)
 8. [Partial ETF holdings](#partial-etf-holdings)
+9. [Bonds, bond ETFs and rate products](#bonds-bond-etfs-and-rate-products)
 
 Column names are not case sensitive. `.xlsx` files and pandas DataFrames are
 accepted wherever a CSV is.
@@ -157,3 +158,35 @@ For a quick first pass with no holdings at all, leave the ETF unexploded. It is
 then treated as one large-cap name: this is directionally right for an unhedged
 long, but overstates relative-value and concentration losses for a book hedged
 with single names.
+
+## Bonds, bond ETFs and rate products
+
+Put them in the positions file (the security master can carry any of the bond
+attributes, keyed by symbol/CUSIP). Index and broker exports usually load as
+they are: `Face`, `Clean price`, `Accrued per 100`, `Coupon (%)`, `Maturity`,
+`Yield to worst (%)`, `Effective duration`, `DV01s (USD)`, `Asset type`,
+`Market value (USD)` and `CUSIP` (used as the symbol when there is no ticker)
+are all recognised.
+
+| column | for | notes |
+|---|---|---|
+| `type` | all | Bonds: `corporate`, `IG corporate`, `HY corporate`, `treasury`, `government`, `agency`, `supranational`, `municipal`, `MBS`/`ABS` (flat rate). ETFs: `etf` (known bond tickers are recognised) or `bond_etf`. Rates: `bond_future`, `swap`. |
+| `quantity` | all | Bonds: face (negative = short). |
+| `price`, `accrued` | bonds | Clean price and accrued per 100. |
+| `coupon`, `maturity`, `yield` | bonds | Coupon and yield in percent. Give a price or a yield (or both). |
+| `spread` | bonds | bp; defaults to yield minus the curve at maturity. |
+| `duration` | bonds, ETFs | Effective duration. Needed for bond ETFs' rate exposure. |
+| `dv01`, `tenor` | futures, swaps | DV01 (long = positive, $ per bp) and tenor in years. |
+| `issuer`, `seniority` | bonds | Issuer groups the concentration and basis tests; derived from the description if missing. `senior` / `sub`. |
+| `country`, `sector` | bonds | Market of issue; sector (index names like `Banking` map to GICS level 1). |
+| `debt_outstanding` | bonds | Issuer total debt, $bn. **Fill this**: missing means the most punitive liquidation bucket (9.6%+ of value). |
+| `issue_size` | bonds | Face outstanding of the issue; over 5% held raises the liquidation charge. |
+| `credit_class`, `rates_group` | ETFs | Override the ETF class (see the guide). |
+
+Config: give the government curve per currency, in percent by tenor in years,
+e.g. `[rates.curves.USD]` with `"2" = 4.8`, `"10" = 5.1`. Without it the curve
+comes from the Treasuries in the book, then a flat 4%.
+
+Sourcing: issuer total debt and issue size are on Bloomberg (`DES`, `DDIS`),
+FINRA TRACE and issuer filings; ETF AUM and ADV on the issuer's fund page.
+Flag any estimate you make.

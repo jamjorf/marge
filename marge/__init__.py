@@ -1,6 +1,6 @@
 """marge: a risk-based (stress-test) portfolio margin calculator."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .config import load_params  # noqa: E402
 from .engine import Result, compute, max_scale, run  # noqa: E402
